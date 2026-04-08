@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analyse du Projet - CEA</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f7f6;
+            color: #333;
+            display: flex;
+            justify-content: center;
+            padding: 40px;
+        }
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            width: 100%;
+            max-width: 600px;
+        }
+        h1 { color: #005086; font-size: 24px; text-align: center; }
+        .project-info {
+            background-color: #e9f2f9;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+            border-left: 4px solid #005086;
+        }
+        label { font-weight: bold; display: block; margin-top: 15px; margin-bottom: 5px; }
+        input, textarea, select {
+            width: 100%; padding: 10px; border: 1px solid #ccc;
+            border-radius: 4px; box-sizing: border-box;
+        }
+        button {
+            background-color: #005086; color: white; border: none;
+            padding: 12px 20px; font-size: 16px; border-radius: 4px;
+            cursor: pointer; width: 100%; margin-top: 20px;
+        }
+        button:hover { background-color: #003d66; }
+        #loading, #success-message, #error-message { text-align: center; font-weight: bold; margin-top: 20px; }
+        #success-message { color: green; display: none; }
+        #error-message { color: red; display: none; }
+        #form-content { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📝 Retour d'Expérience - Projet</h1>
+    
+    <div id="loading">Chargement des données du projet...</div>
+
+    <div id="success-message"></div>
+    
+    <div id="error-message"></div>
+
+    <!-- Le formulaire -->
+    <form id="form-content">
+        <div class="project-info">
+            <p><strong>Nom du projet :</strong> <span id="display-nom">...</span></p>
+            <p style="font-size: 12px; color: #666; margin-top: -10px;">ID Projet : <span id="display-id">...</span></p>
+            <hr style="border: 0; border-top: 1px solid #c9d7e3; margin: 15px 0;">
+            <p style="font-size: 14px; margin: 5px 0;">👤 <strong>Chef de projet :</strong> <span id="display-chef">...</span> (<span id="display-direction">...</span>)</p>
+            <p style="font-size: 14px; margin: 5px 0;">📊 <strong>Avancement :</strong> <span id="display-avancement">...</span>%</p>
+            <p style="font-size: 14px; margin: 5px 0;">⚠️ <strong>Statut :</strong> <span id="display-statut">...</span></p>
+            <p style="font-size: 14px; margin: 5px 0;">🚨 <strong>Niveau de risque :</strong> <span id="display-risque" style="font-weight:bold;">...</span> <span style="font-size:12px;color:#666;">(<span id="display-cause-risque">...</span>)</span></p>
+            <p style="font-size: 14px; margin: 5px 0;">⏳ <strong>Retard cumulé :</strong> <span id="display-retard" style="color:red; font-weight:bold;">...</span> jours</p>
+            <p style="font-size: 14px; margin: 5px 0;">💶 <strong>Budget consommé :</strong> <span id="display-budget-consomme">...</span> € / <span id="display-budget-initial">...</span> € (<span id="display-reste-budget">...</span> € restants)</p>
+        </div>
+
+        <!-- Champs à remplir par le chef de projet -->
+        <label for="cause_retard">Cause principale des évolutions/retards :</label>
+        <select id="cause_retard" required>
+            <option value="">-- Sélectionnez une cause --</option>
+            <option value="Technique">Problème Technique / Complexité</option>
+            <option value="Fournisseur">Défaillance Fournisseur</option>
+            <option value="Réglementaire">Évolution Réglementaire</option>
+            <option value="Budget">Manque de Budget / Ressources</option>
+            <option value="Organisation">Organisation / Planning</option>
+            <option value="Autre">Autre (veuillez préciser)</option>
+        </select>
+        <input type="text" id="cause_retard_autre" placeholder="Veuillez préciser la cause..." style="display: none; margin-top: 10px;">
+
+        <label for="impact_financier">Impact financier estimé (€) :</label>
+        <input type="number" id="impact_financier" placeholder="Ex: 50000" min="0">
+
+        <label for="commentaires">Détails et commentaires :</label>
+        <textarea id="commentaires" rows="4" placeholder="Expliquez brièvement la situation, les actions correctives envisagées..." required></textarea>
+
+        <button type="submit" id="submit-btn">Envoyer mon analyse</button>
+    </form>
+</div>
+
+<script>
+    // --- CONFIGURATION ---
+    // Ces URL seront remplacées par les Webhooks de production/test générés par n8n
+    // IMPORTANT : Dans n8n, le noeud Webhook doit avoir l'option "Respond with CORS Headers" activée !
+    const N8N_GET_WEBHOOK = "https://n8n.azizs.dev/webhook/get-project-from";
+    const N8N_POST_WEBHOOK = "https://n8n.azizs.dev/webhook/submit-analysis";
+
+    // 1. Récupérer le paramètre "id" depuis l'URL (ex: ?id=PRJ-001)
+    const urlParams = new URLSearchParams(window.location.search);
+    const projetId = urlParams.get('id');
+
+    // Éléments du DOM
+    const formContent = document.getElementById('form-content');
+    const loading = document.getElementById('loading');
+    const successMessage = document.getElementById('success-message');
+    const errorMessage = document.getElementById('error-message');
+    const displayNom = document.getElementById('display-nom');
+    const displayId = document.getElementById('display-id');
+
+    // 2. Au chargement, on demande les infos à n8n
+    async function loadProjectData() {
+        if (!projetId) {
+            loading.style.display = "none";
+            errorMessage.innerText = "❌ Erreur : Aucun ID de projet fourni dans l'URL.";
+            errorMessage.style.display = "block";
+            return;
+        }
+        
+        displayId.innerText = projetId;
+
+        try {
+            // Requête GET vers n8n avec l'ID du projet
+            const response = await fetch(`${N8N_GET_WEBHOOK}?id=${encodeURIComponent(projetId)}`);
+            
+            if (!response.ok) throw new Error("Réponse serveur incorrecte");
+            
+            const rawData = await response.json();
+            
+            // n8n renvoie un tableau contenant 1 objet, on l'extrait
+            const data = Array.isArray(rawData) ? rawData[0] : rawData;
+
+            // Si n8n renvoie bien les infos du projet
+            if(data && data.nom_projet) {
+                displayNom.innerText = data.nom_projet;
+                
+                // Remplissage du panneau d'information avec le JSON recu
+                document.getElementById('display-chef').innerText = data.chef_projet || "-";
+                document.getElementById('display-direction').innerText = data.direction || "-";
+                document.getElementById('display-avancement').innerText = data.avancement_pct !== undefined ? Math.round(data.avancement_pct * 100) : 0;
+                document.getElementById('display-statut').innerText = data.statut || "-";
+                
+                // Couleur dynamique pour le niveau de risque
+                const risqueElem = document.getElementById('display-risque');
+                risqueElem.innerText = data.niveau_risque || "-";
+                if(data.niveau_risque === 'CRITIQUE') risqueElem.style.color = 'red';
+                else if(data.niveau_risque === 'ELEVE' || data.niveau_risque === 'ÉLEVÉ') risqueElem.style.color = 'orange';
+
+                document.getElementById('display-cause-risque').innerText = data.cause_risque || "Non précisée";
+                document.getElementById('display-retard').innerText = data.retard_jours || 0;
+                
+                document.getElementById('display-budget-consomme').innerText = data.budget_consomme ? data.budget_consomme.toLocaleString('fr-FR') : 0;
+                document.getElementById('display-budget-initial').innerText = data.budget_initial ? data.budget_initial.toLocaleString('fr-FR') : 0;
+                document.getElementById('display-reste-budget').innerText = data.reste_budget ? data.reste_budget.toLocaleString('fr-FR') : 0;
+
+                loading.style.display = "none";
+                formContent.style.display = "block";
+            } else {
+                loading.style.display = "none";
+                errorMessage.innerText = "❌ Projet introuvable ou déjà traité.";
+                errorMessage.style.display = "block";
+            }
+        } catch (error) {
+            console.error(error);
+            loading.style.display = "none";
+            
+            // Affichage erreur 404 / Non trouvé
+            errorMessage.innerText = "❌ Erreur 404 : Le projet demandé n'existe pas ou la connexion a échoué.";
+            errorMessage.style.display = "block";
+        }
+    }
+
+    // --- GESTION DU CHAMP "AUTRE" ---
+    const causeSelect = document.getElementById('cause_retard');
+    const causeAutreInput = document.getElementById('cause_retard_autre');
+    
+    causeSelect.addEventListener('change', function() {
+        if (this.value === 'Autre') {
+            causeAutreInput.style.display = 'block';
+            causeAutreInput.required = true;
+        } else {
+            causeAutreInput.style.display = 'none';
+            causeAutreInput.required = false;
+            causeAutreInput.value = ''; // on vide si l'utilisateur change d'avis
+        }
+    });
+
+    // 3. Lors de la soumission du formulaire
+    document.getElementById('form-content').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        
+        const submitBtn = document.getElementById('submit-btn');
+        submitBtn.innerText = "Envoi en cours...";
+        submitBtn.disabled = true;
+
+        // Déterminer la cause finale
+        let causeFinale = causeSelect.value;
+        if (causeFinale === 'Autre') {
+            causeFinale = causeAutreInput.value.trim();
+        }
+
+        const payload = {
+            Date_Reponse: new Date().toISOString(),
+            ID_Projet: projetId,
+            Nom_Projet: displayNom.innerText,
+            Chef_Projet: document.getElementById('display-chef').innerText,
+            Direction: document.getElementById('display-direction').innerText,
+            Cause_Declaree: causeFinale,
+            Impact_Financier_Declare: document.getElementById('impact_financier').value,
+            Commentaires_Chef_Projet: document.getElementById('commentaires').value
+        };
+
+        try {
+            // Requête POST vers n8n avec les données du formulaire
+            const response = await fetch(N8N_POST_WEBHOOK, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+
+            if (response.ok) {
+                // Lecture de la réponse (texte ou JSON) renvoyée par le webhook n8n
+                let responseText = "";
+                const contentType = response.headers.get("content-type");
+                
+                if (contentType && contentType.includes("application/json")) {
+                    const data = await response.json();
+                    responseText = data.message || JSON.stringify(data); // Si n8n renvoie { "message": "..." }
+                } else {
+                    responseText = await response.text(); // Si n8n renvoie du texte brut
+                }
+
+                // Affichage du message reçu par n8n
+                successMessage.innerHTML = "✅ " + responseText;
+                formContent.style.display = "none";
+                successMessage.style.display = "block";
+            } else {
+                throw new Error("Erreur serveur n8n");
+            }
+        } catch (error) {
+            console.error(error);
+            submitBtn.innerText = "Réessayer";
+            submitBtn.disabled = false;
+            alert("❌ Erreur : Impossible d'envoyer les données au serveur.");
+        }
+    });
+
+    // Démarrage
+    loadProjectData();
+</script>
+</body>
+</html>
